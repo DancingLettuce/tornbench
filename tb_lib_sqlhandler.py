@@ -150,7 +150,6 @@ def get_or_create(session, model, defaults=None, **kwargs):
                 Primary Key (ID), but keeps the transaction open. This allows you to chain multiple 
                 operations together and commit them all at once at the end of your script."""
 
-
 def update_or_create(session, model, defaults=None, **kwargs):
     """
     Updates an object if it exists, otherwise creates it.

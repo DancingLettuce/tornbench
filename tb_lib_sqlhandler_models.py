@@ -107,6 +107,7 @@ class PlayerProfile(Base):
     status_plane_image_type: Mapped[Optional[str]] = mapped_column(String(200))
     donator: Mapped[Optional[int]] = mapped_column(BigInteger)
     bazaar_snapshot: Mapped[Optional[int]] = mapped_column(BigInteger)
+    location_stakeout: Mapped[Optional[str]] = mapped_column(String(200))
 
 class PlayerSnapshotStaging(Base):
     #id,name,gender,signed_up,level,rank,donator,faction,company,job,spouse,display_case,bazaar,fed,fed_reason,time_played,awards

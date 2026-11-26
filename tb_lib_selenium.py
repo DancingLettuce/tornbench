@@ -155,8 +155,9 @@ def getremotecontrolstate(client_id=None):
         action='get', client_id=client_id)
  
 
-def getbazaar(bazaar_api_url=None):
-    print("Setting up Selenium WebDriver...")
-    driver = setup_selenium(args=None)   
-    data=get_bazaardata(bazaar_api_url=bazaar_api_url, item_id=1086, driver=driver)
-    print(f"Data for item 1086: {data}") 
+def getbazaar(bazaar_api_url=None, item_id=None, driver=None ):
+    #print("Setting up Selenium WebDriver...")
+    #driver = setup_selenium(args=None)    
+    data=get_bazaardata(bazaar_api_url=bazaar_api_url, item_id=item_id, driver=driver)
+    return data 
+

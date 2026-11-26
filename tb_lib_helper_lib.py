@@ -55,7 +55,10 @@ class TimeDiff():
         elif style=='hm':
             hh='h'
             mm='m'
-            ss=None
+            if hours == 0 and minutes==0:
+                ss='s'
+            else: 
+                ss=None
         if hours > 0:
             duration_parts.append(f"{hours}{hh}")
         if minutes > 0:
@@ -325,8 +328,8 @@ def sleep_with_progress_bar(seconds, bar_length=20, no_progress=False, client_id
             progress = i / seconds
             filled_length = int(bar_length * progress)
             bar = '█' * filled_length + '-' * (bar_length - filled_length)
-            print(f"[{bar}] {int(progress * 100)}%", end='\r')
-            sys.stdout.flush()
+            print(f"[{bar}] {int(progress * 100)}% {seconds-i} ", end='\r')
+            sys.stdout.flush()  
         if i < seconds:
             time.sleep(1)
     #print("\nDone sleeping!                                    ")

@@ -46,6 +46,7 @@ def init_argparse():
     parser.add_argument("--testrun",  action="store_true",   help="This is a testrun")
     parser.add_argument("--interactive",  action="store_true",   help="Interactive to get input")
     parser.add_argument("--uselocallist",  action="store_true",   help="Use value of lib_localtest.locallist")
+    parser.add_argument("--delay",   help="Delay n minus. Blank=10 mins")
     parser.add_argument(
         "--configfile", 
         type=Path, # Argparse will automatically convert the string input to a Path object
@@ -165,6 +166,36 @@ def _get_csvresponse_from_requests(apiendpoint=None, headers=None, timeout=5):
         return response.text, response 
     except Exception as e:
         raise e
+
+def _timediff(timestamp:float=None) -> str:
+    if timestamp is None:
+        return "0 s"
+    truedate = dt_datetime.fromtimestamp(float(timestamp), tz=dt_timezone.utc)
+    timediff = dt_datetime.now(dt_timezone.utc) - truedate
+    diff_seconds = abs(timediff.total_seconds())
+    days = diff_seconds // 86400
+    hours = diff_seconds // 3600
+    minutes = diff_seconds // 60
+    seconds = int(diff_seconds % 60)
+    if days >= 365:
+        years = int(days // 365)
+        return f"{years}y"
+    elif days >= 1:
+        return f"{int(days)}d"
+    elif hours >= 2: 
+        return f"{int(hours)}h"
+    elif minutes >= 10:
+        return f"{int(minutes)}m"
+    elif minutes >= 1:
+        return f"{int(minutes)}m {seconds}s"
+    else:
+        return f"{int(diff_seconds)}s"
+      
+def _print_playerprofile(attr:dict=None, playerprofile=None, prefix:str='',postfix:str=''):
+    print(f"{prefix}" 
+     f"{attr['player_id']} "     
+     f"{attr['name']} {attr['level']} {attr['age']} "
+     f"{_timediff(attr['last_action_timestamp'])}")    
 
 def get_api(section='', request=None, selections='', cat='', ts_to='', 
         ts_from='', id='', slug='', urlbreadcrumb='', version=2,
@@ -559,7 +590,7 @@ def donotuse__get_player_profile_viaprofileapi(player_id:int, apikey:str=None, s
                 feature='script', event='updated', model='PlayerProfile', model_name=self.player_profile.name)
         return self.player_profile
 
-def updateplayerprofile(api_dictlist=None):
+def updateplayerprofile(api_dictlist=None, insertplayerstakeout=False):
     """Running playerprofile command with param1: 3974694 and param2: None
         API response: {'rank': 'Outstanding Bonds Agent', 'level': 35, 
         'honor': 500, 'gender': 'Male', 'property': 'Private Island', 
@@ -610,7 +641,7 @@ def updateplayerprofile(api_dictlist=None):
     elif isinstance(api_dictlist, list):
         pass
     else:
-        raise "ERROR dictlist"
+        raise "ERROR dictlist"  
     with Session(sqlh.engine) as session:
         for api_dict in api_dictlist:
             player_id = api_dict['player_id']
@@ -635,7 +666,8 @@ def updateplayerprofile(api_dictlist=None):
                       'status_until': api_dict.get('status_until',None),
                       'signup': api_dict.get('signup',None),    
                       'updated_on': dt_datetime.now(dt_timezone.utc),
-                      }
+                      'location_stakeout': description_to_location(description= api_dict.get('status_description',None))
+                      } 
             if api_dict.get('signed_up',None):
                 defaults['signup_truedate'] = dt_datetime.strptime(api_dict['signed_up'], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt_timezone.utc)
             if api_dict['last_action_timestamp']:
@@ -647,20 +679,21 @@ def updateplayerprofile(api_dictlist=None):
             if api_dict.get('status_until',None):
                 defaults['status_until_truedate'] = dt_datetime.fromtimestamp(float(api_dict['status_until']), tz=dt_timezone.utc)  
 
-            #print(f"Updating or creating player profile for player_id: {player_id} with defaults: {defaults}")
-            
-            tb_lib_sqlhandler.update_or_create(session, tb_lib_sqlhandler_models.PlayerProfile,defaults=defaults, player_id=player_id)
-            insert_playerstakeout(session=session, 
-                state=api_dict.get('status_state',None), 
-                location='',
-                description=api_dict.get('status_description',None),
-                last_action_relative=api_dict.get('last_action_relative',None),
-                last_action_truedate=dt_datetime.fromtimestamp(float(api_dict['last_action_timestamp']), tz=dt_timezone.utc),
-                details=api_dict.get('status_details',None),
-                torn_player_id=player_id
-                )
+            #print(f"{player_id} {defaults['name']} {defaults['level']} {defaults['age']}")   
+             
+            instance, created = tb_lib_sqlhandler.update_or_create(session, tb_lib_sqlhandler_models.PlayerProfile,defaults=defaults, player_id=player_id)
+            if insertplayerstakeout:
+                insert_playerstakeout(session=session, 
+                    state=api_dict.get('status_state',None), 
+                    location='',
+                    description=api_dict.get('status_description',None),
+                    last_action_relative=api_dict.get('last_action_relative',None),  
+                    last_action_truedate=dt_datetime.fromtimestamp(float(api_dict['last_action_timestamp']), tz=dt_timezone.utc),
+                    details=api_dict.get('status_details',None),
+                    torn_player_id=player_id
+                    )
         session.commit()  # Commit after processing all player profiles
-    
+        return instance 
 def playerprofile(query:str='',apikey:str=None,version=1):
     # print(f"Running playerprofile command with param1: {ARGS.param1} and param2: {ARGS.param2}")
     if helperlib.is_int(query):
@@ -762,9 +795,15 @@ def playerprofile_snapshot():
         results = session.execute(stmt).all()
         for row in results:
             count += 1
-            print(f"{count}/{total_records}: Fetching player profile for player_id: {row.player_id}, name: {row.name}  ..{tdiff.convert_timediff()} ")
+            #print(f"{count}/{total_records}: Fetching player profile for player_id: {row.player_id}, name: {row.name}  ..{tdiff.convert_timediff()} ")
             api=playerprofile(query=row.player_id, apikey=CONFIG.get('TORN_API_KEY', ''),version=1)
-            updateplayerprofile(api_dictlist=api)
+            updateplayerprofile(api_dictlist=api)  
+            _print_playerprofile(attr=api, prefix=f"{tdiff.convert_timediff(style='hm')} {count}/{total_records}: ") 
+            
+
+
+
+            
 
 def playerprofile_bountycountry(location:str=None):
     sqlh = tb_lib_sqlhandler.SqlAService(
@@ -803,21 +842,26 @@ def playerprofile_bountycountry(location:str=None):
             )
         if location:
                 stmt = stmt.where(
-                        or_(  
-                        m_playerprofile.status_description.like(f'%in {location}%'),
-                        m_playerprofile.status_description.like(f'%to {location}%'), 
+                        #or_(  
+                        #m_playerprofile.status_description.like(f'%in {location}%'),
+                        #m_playerprofile.status_description.like(f'%to {location}%'), 
+                    #)
+                    m_playerprofile.location_stakeout.like(f'%{location}%')
                     )  
-                    )
         stmt = stmt.order_by(m_bounty.reward.desc() )
         total_records = total_count=tb_lib_sqlhandler.get_statement_count(session=session, stmt=stmt)
         print(f"Total players in location {location}: {total_records}")
         results = session.execute(stmt).all()
         count = 0    
         for row in results:
-            count += 1
-            print(f"{count}/{total_records}: Fetching player profile for player_id: {row.player_id}, name: {row.name}  ..{tdiff.convert_timediff()} ")
+            count += 1  
+            #print(f"{count}/{total_records}: Fetching player profile for player_id: {row.player_id}, name: {row.name}  ..{tdiff.convert_timediff()} ")
             api=playerprofile(query=row.player_id, apikey=CONFIG.get('TORN_API_KEY', ''),version=1)
-            updateplayerprofile(api_dictlist=api)
+            updateplayerprofile(api_dictlist=api, insertplayerstakeout=True)
+            _print_playerprofile(attr=api, prefix=f"{tdiff.convert_timediff(style='hm')} {count}/{total_records}: ") 
+ 
+
+
 
 def playerprofile_bounties(threshold_minutes:int=10 ):
     sqlh = tb_lib_sqlhandler.SqlAService(
@@ -854,7 +898,7 @@ def playerprofile_bounties(threshold_minutes:int=10 ):
         ) 
 
         total_count=tb_lib_sqlhandler.get_statement_count(session=session, stmt=stmt)
-        print(f"Total bountied players: {total_count}")
+        print(f"Total bountied players for threshold {threshold_minutes}m: {total_count}")
  
         # 3. Execute the statement and fetch the results
         # (Assuming 'session' is your active SQLAlchemy Session object)
@@ -863,10 +907,12 @@ def playerprofile_bounties(threshold_minutes:int=10 ):
         count = 0
         results = session.execute(stmt).all()
         for row in results:
-            count += 1   
-            print(f"{count}/{total_count}: Fetching player profile for player_id: {row.target_player_id}, name: {row.name}  ..{tdiff.convert_timediff()} ")
+            count += 1     
+            #print(f"{count}/{total_count}: Fetching player profile for player_id: {row.target_player_id}, name: {row.name}  ..{tdiff.convert_timediff()} ")
             api=playerprofile(query=row.target_player_id, apikey=CONFIG.get('TORN_API_KEY', ''),version=1)
-            updateplayerprofile(api_dictlist=api) 
+            updateplayerprofile(api_dictlist=api, insertplayerstakeout=True) 
+            _print_playerprofile(attr=api, prefix=f"{tdiff.convert_timediff(style='hm')} {count}/{total_count}: ")
+            
 
 def factionsearch():
     print(f"Running factionsearch command with param1: {ARGS.param1} and param2: {ARGS.param2}")
@@ -1236,11 +1282,8 @@ def get_bounties(limit_count:int=100, limit_value:int=40000,sleepiferror=True):
             );"""
     _playerprofile_update_where_null_level(sqlh=sqlh)  # Call the function to update player profiles with NULL levels   
 
-def insert_playerstakeout(state:str='', location:str='', description:str='',
-    last_action_relative:str='', last_action_truedate=None,
-    details:str='', torn_player_id:int=None, 
-    session=None):
-    
+def description_to_location(description:str=''):
+    location=''
     if ('Okay' in description or 'Returning to Torn' in description or
        'to Torn' in description
         ):
@@ -1271,6 +1314,14 @@ def insert_playerstakeout(state:str='', location:str='', description:str='',
         location = 'UAE' 
     elif 'In hospital' or 'jail' in description:
         location = 'Torn'    
+    return location
+
+def insert_playerstakeout(state:str='', location:str='', description:str='',
+    last_action_relative:str='', last_action_truedate=None,
+    details:str='', torn_player_id:int=None, 
+    session=None):
+    location=description_to_location(description=description)
+    
 
 
     new_stakeout = tb_lib_sqlhandler_models.PlayerStakeout(
@@ -1313,6 +1364,12 @@ def main():
     args_param1 = ARGS.param1
     args_param2 = ARGS.param2
     
+    if ARGS.delay:
+        print(f"Sleeping for {ARGS.delay} mins before starting script.")
+        helperlib.sleep_with_progress_bar(int(ARGS.delay) * 60)
+    
+
+
     if args_command and (args_command.startswith('*') or args_command.endswith('*')):
         allowed_commands_str = '\n** '.join(
             f"{key} {value}" 
@@ -1346,15 +1403,15 @@ def main():
         # Add your playerprofile_snapshot command logic here
         playerprofile_snapshot()  # Call the function to handle player profile snapshot
     elif args_command == 'playerprofile_bounties' :
-        print(f"Running playerprofile_bounties command with param1: {args_param1} and param2: {args_param2}")
-        if args_param1 and '10' in args_param1:
-            threshold_minutes = 10
-        elif args_param1 and '24' in args_param1:
-            threshold_minutes = 1440  # 24 hours in minutes
-        elif args_param1 and 'a' in args_param1:
-            threshold_minutes = 0  
-        else:
-            threshold_minutes = 10  # Default threshold
+        
+        threshold_minutes = 10  # Default threshold
+        if args_param1:
+            if args_param1.endswith('h'):
+                threshold_minutes = int(args_param1[:-1])  * 60         
+            else:
+                threshold_minutes = int(args_param1)  
+        print(f"args1 nn = minutes.  nnh = nn hours")
+        print(f"Running playerprofile_bounties command with threshold {threshold_minutes}m")  
         playerprofile_bounties(threshold_minutes=threshold_minutes)
     elif (args_command == 'playerprofile' ):
         if not args_param2 or 'p' in args_param2:
@@ -1386,7 +1443,7 @@ def main():
                 print(f"Total faction members for {args_param1}: {total_records} ..{tdiff.convert_timediff()} minutes")
                 results = session.execute(stmt).all()
                 for row in results: 
-                    print(f"Fetching player profile for player_id: {row.player_id}, name: {row.name} ..{tdiff.convert_timediff()} minutes")
+                    #print(f"Fetching player profile for player_id: {row.player_id}, name: {row.name} ..{tdiff.convert_timediff()} minutes")
                     api=playerprofile(query=row.player_id, apikey=CONFIG.get('TORN_API_KEY', ''),version=1)
                     updateplayerprofile(api_dictlist=api)
     elif (args_command == 'getitems' ):
@@ -1405,7 +1462,13 @@ def main():
             print(f"Remote control state for client_id {client_id}: {response} {response.json() if hasattr(response, 'json') else ''}")
              
         else: 
-            tb_lib_selenium.getbazaar(bazaar_api_url=CONFIG.get('BAZAAR_API_URL',''),) 
+            item_ids = [35,36,51,52,53,62,63,79,80,81,180,181,182,183]
+            driver = tb_lib_selenium.setup_selenium(args=None)
+            for item_id in item_ids:   
+                data = tb_lib_selenium.getbazaar(bazaar_api_url=CONFIG.get('BAZAAR_API_URL',''),
+                    item_id = item_id,   
+                    driver=driver)   
+                print(f"{item_id}: {data}")
     elif (args_command == 'bounties'  ):
         limit_value = 45000
         if args_param1 and 'a' in args_param1:
@@ -1440,10 +1503,11 @@ def main():
             # location
             if args_param1:
                 stmt = stmt.where(
-                        or_(  
-                        m_playerprofile.status_description.like(f'%in {args_param1}%'),
-                        m_playerprofile.status_description.like(f'%to {args_param1}%'), 
-                    )  
+                        #or_(  
+                        #m_playerprofile.status_description.like(f'%in {args_param1}%'),
+                        #m_playerprofile.status_description.like(f'%to {args_param1}%'), 
+                    #)  
+                    m_playerprofile.location_stakeout.like(f'%{args_param1}%'),
                     )
             stmt = stmt.order_by(m_bounty.reward.desc() )
 
