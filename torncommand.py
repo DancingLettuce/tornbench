@@ -131,8 +131,6 @@ from requests.exceptions import ConnectionError, RequestException
 from datetime import datetime, timezone as timezone_datetime, timedelta
 from requests.packages.urllib3.exceptions import InsecureRequestWarning
 
-
-
 def _get_response_from_requests(apiendpoint=None, headers=None, timeout=5):
     # return json, response object
     try:
@@ -694,6 +692,7 @@ def updateplayerprofile(api_dictlist=None, insertplayerstakeout=False):
                     )
         session.commit()  # Commit after processing all player profiles
         return instance 
+
 def playerprofile(query:str='',apikey:str=None,version=1):
     # print(f"Running playerprofile command with param1: {ARGS.param1} and param2: {ARGS.param2}")
     if helperlib.is_int(query):
@@ -800,11 +799,6 @@ def playerprofile_snapshot():
             updateplayerprofile(api_dictlist=api)  
             _print_playerprofile(attr=api, prefix=f"{tdiff.convert_timediff(style='hm')} {count}/{total_records}: ") 
             
-
-
-
-            
-
 def playerprofile_bountycountry(location:str=None):
     sqlh = tb_lib_sqlhandler.SqlAService(
                 database_name =CONFIG.get('DATABASE_NAME',''), 
@@ -860,9 +854,6 @@ def playerprofile_bountycountry(location:str=None):
             updateplayerprofile(api_dictlist=api, insertplayerstakeout=True)
             _print_playerprofile(attr=api, prefix=f"{tdiff.convert_timediff(style='hm')} {count}/{total_records}: ") 
  
-
-
-
 def playerprofile_bounties(threshold_minutes:int=10 ):
     sqlh = tb_lib_sqlhandler.SqlAService(
                 database_name =CONFIG.get('DATABASE_NAME',''), 
@@ -1239,6 +1230,8 @@ def get_bounties(limit_count:int=100, limit_value:int=40000,sleepiferror=True):
                     'valid_until_truedate': dt_datetime.fromtimestamp(float(i['valid_until']), tz=dt_timezone.utc),
                 }
             )
+            print(f"Batch {n} total bounties {b_count}: Prepared bounty for target_player_id: {i['target_id']},  reward: {i['reward']}, reason: {i['reason']}")  
+
             if limit_count is not None and b_count >= limit_count:
                 print(f"Batch {n} total bounties {b_count}: Reached limit_count of {limit_count}. Stopping further processing.")
                 next = None  # Stop fetching more pages
@@ -1280,6 +1273,8 @@ def get_bounties(limit_count:int=100, limit_value:int=40000,sleepiferror=True):
                 FROM torn_playerprofile pp
                 WHERE pp.player_id = pl.player_id
             );"""
+    sqlh.execute_sql(sql=sql)  # Execute the SQL to insert new player profiles
+
     _playerprofile_update_where_null_level(sqlh=sqlh)  # Call the function to update player profiles with NULL levels   
 
 def description_to_location(description:str=''):
@@ -1337,8 +1332,6 @@ def insert_playerstakeout(state:str='', location:str='', description:str='',
     )
     session.add(new_stakeout)
 
-
-
 def test_db_connection():
     print(f"Testing database connection with config: {CONFIG}")
     sqlh = tb_lib_sqlhandler.SqlAService(
@@ -1367,9 +1360,6 @@ def main():
     if ARGS.delay:
         print(f"Sleeping for {ARGS.delay} mins before starting script.")
         helperlib.sleep_with_progress_bar(int(ARGS.delay) * 60)
-    
-
-
     if args_command and (args_command.startswith('*') or args_command.endswith('*')):
         allowed_commands_str = '\n** '.join(
             f"{key} {value}" 
@@ -1402,8 +1392,7 @@ def main():
         print(f"Running playerprofile_snapshot command with param1: {args_param1} and param2: {args_param2}")
         # Add your playerprofile_snapshot command logic here
         playerprofile_snapshot()  # Call the function to handle player profile snapshot
-    elif args_command == 'playerprofile_bounties' :
-        
+    elif args_command == 'playerprofile_bounties' :   
         threshold_minutes = 10  # Default threshold
         if args_param1:
             if args_param1.endswith('h'):
@@ -1493,7 +1482,8 @@ def main():
                     m_bounty.reward,
                     m_playerprofile.status_details,
                     m_playerprofile.status_description,
-                    m_playerprofile.status_until_truedate
+                    m_playerprofile.status_until_truedate,
+                    m_playerprofile.last_action_datediff_truedate_days
                 )
                 .join(
                     m_playerprofile,
@@ -1508,36 +1498,38 @@ def main():
                         #m_playerprofile.status_description.like(f'%to {args_param1}%'), 
                     #)  
                     m_playerprofile.location_stakeout.like(f'%{args_param1}%'),
-                    )
-            stmt = stmt.order_by(m_bounty.reward.desc() )
+                    )  
+            print(f"Filtering bounties for location: {args_param2}") 
+            if args_param2 and args_param2.isdigit(): 
+                lastaction = int(args_param2)  
+                stmt = stmt.where(
+                    m_playerprofile.last_action_datediff_truedate_days > lastaction
+                )  
+              
+            stmt = stmt.order_by(m_bounty.reward.desc(), m_bounty.target_player_id.asc()) 
+            print(str(stmt.compile(compile_kwargs={"literal_binds": True})))  # Print the SQL statement for debugging
+  
 
             # Execute the statement and fetch all rows
             results = session.execute(stmt).all()
 
             # Example of iterating through the results
             for row in results:
-                print(
-                    row.target_player_id, 
-                    row.level,
-                    row.name, 
-                    row.reward, 
-                    row.status_description
-                )
+                #print(
+                #    row.target_player_id, 
+                #    row.level,
+                #    row.name, 
+                #    row.reward, 
+                #    row.status_description,
+                #    row.last_action_datediff_truedate_days
+                #)
+                print(f"${row.reward} {row.target_player_id} {row.name}/{row.level} {row.status_description} {row.status_details} {row.last_action_datediff_truedate_days} days")
+ 
     elif args_command == 'playerprofile_bountycountry':
         playerprofile_bountycountry(location=args_param1)  
-
- 
-
-
-        
-
     else:  
         print(f"No command passed {args_command}.") 
-
-    
     scriptlog.print_summary()  
-    
-
     print(f"Started:{tdiff.start_time_str} Total Duration: {tdiff.convert_timediff()}")
     
 class TornAPIError(Exception):
